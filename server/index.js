@@ -31,9 +31,6 @@ import bookingRoutes from "./routes/booking.js";
 import errorHandler from "./middleware/errorHandler.js";
 import { isMailConfigured } from "./utils/mailer.js";
 
-// ── Connect to Database ───────────────────────────────────────────────────
-connectDB();
-
 // ── Create Express App ────────────────────────────────────────────────────
 const app = express();
 
@@ -64,11 +61,13 @@ app.get("/", (req, res) => {
 // ── Global Error Handler (must be mounted AFTER all routes) ───────────────
 app.use(errorHandler);
 
-// ── Start Server ──────────────────────────────────────────────────────────
+// ── Start Server after the database is ready ──────────────────────────────
 const PORT = process.env.PORT || 5000;
+await connectDB();
+
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   if (!isMailConfigured()) {
-    console.log("ℹ️  EMAIL/EMAIL_PASS not set — confirmation emails (used car listing, bookings) are disabled");
+    console.log("ℹ️  SMTP_USER/SMTP_PASS (or EMAIL/EMAIL_PASS) not set — confirmation emails are disabled");
   }
 });

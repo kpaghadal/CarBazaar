@@ -7,7 +7,10 @@ import {
   getAllUsers,
   deleteUser,
   getAllCarsAdmin,
-  getAllBookingsAdmin
+  getAllBookingsAdmin,
+  updateBookingStatus,
+  resendBookingEmails,
+  testMailConfiguration
 } from "../controllers/adminController.js";
 import { protect, adminOnly } from "../middleware/auth.js";
 
@@ -27,5 +30,8 @@ router.get("/cars", getAllCarsAdmin);
 
 // GET    /api/admin/bookings     — list all bookings
 router.get("/bookings", getAllBookingsAdmin);
+router.patch("/bookings/:id/status", updateBookingStatus);
+router.post("/bookings/:id/resend-email", resendBookingEmails);
+router.post("/mail/test", testMailConfiguration);
 
 export default router;

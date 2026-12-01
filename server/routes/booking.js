@@ -1,9 +1,10 @@
 // routes/booking.js
 import express from "express";
+import mongoose from "mongoose";
 import Booking from "../models/Booking.js";
 import Car from "../models/Car.js";
-import User from "../models/User.js";
-import { sendEmail, isMailConfigured } from "../utils/mailer.js";
+import { isMailConfigured } from "../utils/mailer.js";
+import { sendBookingEmails } from "../utils/bookingMailer.js";
 import { protect } from "../middleware/auth.js";
 
 const router = express.Router();
@@ -12,66 +13,88 @@ const router = express.Router();
 router.post("/", protect, async (req, res) => {
   try {
     const { carId, phone, appointmentDate, message } = req.body;
-    const userId = req.user._id;
 
-    // Check if car exists
+    if (!mongoose.Types.ObjectId.isValid(carId)) {
+      return res.status(400).json({ message: "Invalid car listing." });
+    }
+
+    const normalizedPhone = typeof phone === "string" ? phone.trim() : "";
+    const phoneDigits = normalizedPhone.replace(/\D/g, "");
+    const appointment = new Date(appointmentDate);
+    if (!normalizedPhone || !appointmentDate) {
+      return res.status(400).json({ message: "Phone and appointment date are required." });
+    }
+    if (!/^[+()\d\s-]+$/.test(normalizedPhone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+      return res.status(400).json({ message: "Enter a valid phone number." });
+    }
+    if (Number.isNaN(appointment.getTime()) || appointment <= new Date()) {
+      return res.status(400).json({ message: "Choose a valid future appointment date and time." });
+    }
+    if (typeof message === "string" && message.length > 1000) {
+      return res.status(400).json({ message: "Message must be 1000 characters or fewer." });
+    }
+
     const car = await Car.findById(carId);
     if (!car) return res.status(404).json({ message: "Car not found" });
-
-    // Prevent double booking
-    const existing = await Booking.findOne({ car: carId });
-    if (existing) {
-      return res.status(400).json({ message: "Car is already booked" });
+    if (car.type !== "new") {
+      return res.status(400).json({ message: "Only new cars can be booked here." });
     }
 
-    if (!phone || !appointmentDate) {
-      return res.status(400).json({ message: "Phone and Appointment Date are required." });
+    const existing = await Booking.findOne({ car: carId, status: { $ne: "cancelled" } });
+    if (existing || car.isAvailable === false) {
+      return res.status(409).json({ message: "Car is already booked" });
     }
 
-    // Create booking
-    const booking = await Booking.create({ 
-      car: carId, 
-      user: userId,
-      phone,
-      appointmentDate,
-      message
-    });
+    const reservedCar = await Car.findOneAndUpdate(
+      { _id: carId, type: "new", isAvailable: { $ne: false } },
+      { $set: { isAvailable: false } },
+      { new: true }
+    );
+    if (!reservedCar) {
+      return res.status(409).json({ message: "Car is already booked" });
+    }
 
-    // Update car availability (using strict: false in case it is not in schema)
-    await Car.findByIdAndUpdate(carId, { isAvailable: false }, { strict: false });
+    const emailConfigured = isMailConfigured();
+    let emailStatus = emailConfigured ? "queued" : "not_configured";
+    let booking;
+    try {
+      booking = await Booking.create({
+        car: carId,
+        user: req.user._id,
+        phone: normalizedPhone,
+        appointmentDate: appointment,
+        message: typeof message === "string" ? message.trim() : "",
+        emailStatus,
+      });
+    } catch (error) {
+      await Car.updateOne({ _id: carId }, { $set: { isAvailable: true } });
+      throw error;
+    }
 
-    // Get user details for email
-    const user = await User.findById(userId);
-
-    const dateStr = new Date(appointmentDate).toLocaleString();
-
-    if (isMailConfigured()) {
+    if (emailConfigured) {
+      emailStatus = await sendBookingEmails({ booking, user: req.user, car });
       try {
-        await sendEmail(
-          user.email,
-          "Booking Confirmed — CarBazaar",
-          `Hi ${user.name},\n\nYour booking for "${car.name}" (${car.brand}) has been confirmed!\n\nAppointment Details:\nDate: ${dateStr}\nPhone: ${phone}\n\nThank you for using CarBazaar.`
-        );
-        await sendEmail(
-          process.env.EMAIL,
-          "New Car Booking — CarBazaar",
-          `New booking received!\n\nCar: ${car.name} (${car.brand})\nBooked by: ${user.name} (${user.email})\nPhone: ${phone}\nDate: ${dateStr}\nMessage: ${message || "N/A"}\nBooking ID: ${booking._id}`
-        );
-      } catch (mailErr) {
-        console.error("Booking email failed:", mailErr.message);
+        await Booking.updateOne({ _id: booking._id }, { $set: { emailStatus } });
+      } catch (error) {
+        console.error("Could not save booking email status:", error.message);
       }
     }
-
-    res.status(201).json({ message: "Car booked successfully", booking });
+    booking.emailStatus = emailStatus;
+    res.status(201).json({ message: "Booking request submitted", booking, emailStatus });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error("New-car booking failed:", err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ message: "Unable to complete the booking. Please try again." });
+    }
   }
 });
 
 // GET /api/bookings/my — Get logged-in user's bookings
 router.get("/my", protect, async (req, res) => {
   try {
-    const bookings = await Booking.find({ user: req.user._id }).populate("car");
+    const bookings = await Booking.find({ user: req.user._id })
+      .populate("car", "name brand image price type")
+      .sort({ createdAt: -1 });
     res.json(bookings);
   } catch (err) {
     res.status(500).json({ message: err.message });

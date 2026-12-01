@@ -10,7 +10,7 @@ export function CarDetailNew() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { toggleWishlist, isInWishlist } = useWishlist();
-  const { isLoggedIn, user } = useAuth();
+  const { isLoggedIn } = useAuth();
 
   const [car, setCar]       = useState(null);
   const [loading, setLoading] = useState(true);
@@ -19,6 +19,8 @@ export function CarDetailNew() {
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [bookingData, setBookingData] = useState({ phone: '', appointmentDate: '', message: '' });
   const [bookingLoading, setBookingLoading] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+  const [bookingNotice, setBookingNotice] = useState('');
 
   const isNewCarsRoute = pathname.startsWith('/new-cars/') && Boolean(id);
 
@@ -62,27 +64,40 @@ export function CarDetailNew() {
       navigate('/login', { state: { from: pathname } });
       return;
     }
+    setBookingError('');
+    setBookingNotice('');
     setShowBookingModal(true);
   };
 
   const submitBooking = async (e) => {
     e.preventDefault();
-    if (!bookingData.phone || !bookingData.appointmentDate) {
-      window.alert('Phone and Appointment Date are required.');
-      return;
-    }
+    setBookingError('');
+    setBookingNotice('');
     setBookingLoading(true);
     try {
-      await bookingAPI.create({ carId: car.id, ...bookingData });
-      window.alert('Booking successful! Check your email for confirmation.');
+      const result = await bookingAPI.create({
+        carId: car.id,
+        ...bookingData,
+        appointmentDate: new Date(bookingData.appointmentDate).toISOString(),
+      });
+      setBookingNotice(result.emailStatus === 'sent'
+        ? 'Your booking request was submitted and confirmation emails were sent. The dealership will contact you.'
+        : result.emailStatus === 'not_configured'
+          ? 'Your booking was saved, but email is not configured on the server. The dealership will contact you.'
+          : `Your booking was saved, but email delivery is ${result.emailStatus}. The dealership will contact you.`);
+      setCar((current) => ({ ...current, isAvailable: false }));
       setShowBookingModal(false);
       setBookingData({ phone: '', appointmentDate: '', message: '' });
     } catch (err) {
-      window.alert(err.message || 'Failed to book car.');
+      setBookingError(err.message || 'Failed to book car. Please try again.');
     } finally {
       setBookingLoading(false);
     }
   };
+
+  const minAppointmentDate = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
 
   if (loading) {
     return (
@@ -320,12 +335,13 @@ export function CarDetailNew() {
             </div><br/>
 
             {/* Book Button */}
-            <button type="button" className="contact-btn" onClick={handleOpenBooking}>
+            <button type="button" className="contact-btn" onClick={handleOpenBooking} disabled={car.isAvailable === false}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                  <path d="M19 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"></path><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h18"></path>
               </svg>
-              Book Car
+              {car.isAvailable === false ? 'Currently Booked' : 'Book Car'}
             </button>
+            {bookingNotice && <p className="booking-notice" role="status">{bookingNotice}</p>}
             </div>
 
           </div>
@@ -336,7 +352,8 @@ export function CarDetailNew() {
           <div className="booking-modal-overlay">
             <div className="booking-modal">
               <h3>Book {car.title}</h3>
-              <p>Enter your details and standard email address will be notified.</p>
+              <p>Enter your phone number and preferred appointment date and time.</p>
+              {bookingError && <p className="booking-error" role="alert">{bookingError}</p>}
               <form onSubmit={submitBooking} className="booking-form">
                 <div className="form-group">
                   <label>Phone Number *</label>
@@ -353,6 +370,7 @@ export function CarDetailNew() {
                   <input 
                     type="datetime-local" 
                     required 
+                    min={minAppointmentDate}
                     value={bookingData.appointmentDate} 
                     onChange={e => setBookingData({...bookingData, appointmentDate: e.target.value})} 
                   />
@@ -367,7 +385,7 @@ export function CarDetailNew() {
                   />
                 </div>
                 <div className="modal-actions">
-                  <button type="button" className="cancel-btn" onClick={() => setShowBookingModal(false)}>Cancel</button>
+                  <button type="button" className="cancel-btn" onClick={() => setShowBookingModal(false)} disabled={bookingLoading}>Cancel</button>
                   <button type="submit" className="confirm-btn" disabled={bookingLoading}>
                     {bookingLoading ? 'Booking...' : 'Confirm Booking'}
                   </button>

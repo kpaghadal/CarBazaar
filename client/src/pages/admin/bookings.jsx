@@ -18,6 +18,10 @@ export function AdminBookings() {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [updatingId, setUpdatingId] = useState('');
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [emailTestMessage, setEmailTestMessage] = useState('');
+  const [emailTestError, setEmailTestError] = useState('');
 
   useEffect(() => {
     adminAPI.getBookings()
@@ -25,6 +29,46 @@ export function AdminBookings() {
       .catch((err) => setError(err.message || 'Failed to load bookings'))
       .finally(() => setLoading(false));
   }, []);
+
+  const updateStatus = async (booking, status) => {
+    setUpdatingId(booking._id);
+    setError('');
+    try {
+      const updated = await adminAPI.updateBookingStatus(booking._id, status);
+      setBookings((current) => current.map((item) => item._id === updated._id ? { ...item, status: updated.status } : item));
+    } catch (err) {
+      setError(err.message || 'Failed to update booking');
+    } finally {
+      setUpdatingId('');
+    }
+  };
+
+  const resendEmails = async (booking) => {
+    setUpdatingId(booking._id);
+    setError('');
+    try {
+      const result = await adminAPI.resendBookingEmails(booking._id);
+      setBookings((current) => current.map((item) => item._id === booking._id ? { ...item, emailStatus: result.emailStatus } : item));
+    } catch (err) {
+      setError(err.message || 'Failed to resend booking emails');
+    } finally {
+      setUpdatingId('');
+    }
+  };
+
+  const testEmail = async () => {
+    setTestingEmail(true);
+    setEmailTestMessage('');
+    setEmailTestError('');
+    try {
+      const result = await adminAPI.testMailConfiguration();
+      setEmailTestMessage(result.message);
+    } catch (err) {
+      setEmailTestError(err.message || 'Email test failed');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
 
   return (
     <div className="admin-layout">
@@ -35,8 +79,13 @@ export function AdminBookings() {
           <div className="admin-table-card">
             <div className="admin-table-header">
               <h2 className="admin-table-title">All Bookings</h2>
+              <button type="button" className="booking-email-test" onClick={testEmail} disabled={testingEmail}>
+                {testingEmail ? 'Testing email...' : 'Test email'}
+              </button>
             </div>
             
+            {emailTestMessage && <p role="status" style={{ padding: '0 20px', color: '#16A34A' }}>{emailTestMessage}</p>}
+            {emailTestError && <p role="alert" style={{ padding: '0 20px', color: '#DC2626' }}>{emailTestError}</p>}
             {loading && <p style={{ padding: 20 }}>Loading bookings...</p>}
             {error && <p style={{ padding: 20, color: 'red' }}>{error}</p>}
             
@@ -53,6 +102,7 @@ export function AdminBookings() {
                     <th>Phone</th>
                     <th>Appointment Date</th>
                     <th>Status</th>
+                    <th>Email</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -82,6 +132,30 @@ export function AdminBookings() {
                       </td>
                       <td>
                         <span className={`admin-badge ${b.status?.toLowerCase() || 'confirmed'}`}>{b.status || 'Confirmed'}</span>
+                        {b.status !== 'cancelled' && (
+                          <div className="booking-admin-actions">
+                            {b.status !== 'confirmed' && (
+                              <button type="button" onClick={() => updateStatus(b, 'confirmed')} disabled={updatingId === b._id}>
+                                Confirm
+                              </button>
+                            )}
+                            <button type="button" onClick={() => updateStatus(b, 'cancelled')} disabled={updatingId === b._id}>
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`admin-badge email-${b.emailStatus || 'unknown'}`}>
+                          {(b.emailStatus || 'unknown').replace('_', ' ')}
+                        </span>
+                        {b.emailStatus !== 'queued' && (
+                          <div className="booking-admin-actions">
+                            <button type="button" onClick={() => resendEmails(b)} disabled={updatingId === b._id}>
+                              {b.emailStatus === 'sent' ? 'Resend' : 'Retry'}
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

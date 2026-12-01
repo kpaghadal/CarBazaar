@@ -19,7 +19,12 @@ const bookingSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ["pending", "confirmed", "cancelled"],
-      default: "confirmed",
+      default: "pending",
+    },
+    emailStatus: {
+      type: String,
+      enum: ["unknown", "not_configured", "queued", "sent", "partial", "failed"],
+      default: "unknown",
     },
   },
   { timestamps: true }

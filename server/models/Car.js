@@ -50,6 +50,7 @@ const carSchema = new mongoose.Schema(
     mileage: { type: Number, default: 0 },
     fuelType: { type: String, default: "Gasoline" },
     location: { type: String, default: "" },
+    isAvailable: { type: Boolean, default: true },
     seller: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

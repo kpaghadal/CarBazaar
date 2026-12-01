@@ -2,10 +2,36 @@
 // Central API client for all CarBazaar backend calls.
 // Automatically attaches the JWT token from localStorage to every request.
 
-const BASE = import.meta.env.VITE_API_URL || 'https://carbazaar-backend-pqag.onrender.com';
+const BASE = import.meta.env.VITE_API_URL || (
+  import.meta.env.DEV
+    ? 'http://localhost:5000'
+    : 'https://carbazaar-backend-pqag.onrender.com'
+);
+const REQUEST_TIMEOUT_MS = 60_000;
 
 function getToken() {
   return localStorage.getItem('carBazaarToken');
+}
+
+export function resolveImageUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+
+  const imageUrl = value.trim();
+  if (/^(data:|blob:)/i.test(imageUrl)) return imageUrl;
+
+  try {
+    const baseUrl = BASE.endsWith('/') ? BASE : `${BASE}/`;
+    const url = new URL(imageUrl, baseUrl);
+    if (
+      ['localhost', '127.0.0.1'].includes(url.hostname) &&
+      url.pathname.startsWith('/uploads/')
+    ) {
+      return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
+    }
+    return url.href;
+  } catch {
+    return imageUrl;
+  }
 }
 
 // Core fetch wrapper — attaches auth header and throws on non-OK responses
@@ -14,7 +40,23 @@ async function request(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...options.headers };
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE}${path}`, { ...options, headers });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, { ...options, headers, signal: controller.signal });
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw new Error('The server took too long to respond. Please try again.');
+    }
+    if (error instanceof TypeError) {
+      throw new Error('Could not connect to the server. Please try again later.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || 'Request failed');
   return data;
@@ -87,7 +129,7 @@ export const uploadAPI = {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Upload failed');
     // Return the full URL so it can be used as an img src
-    return `${BASE}${data.url}`;
+    return resolveImageUrl(data.url);
   },
 };
 
@@ -97,6 +139,12 @@ export const adminAPI = {
   deleteUser: (id) => request(`/api/admin/user/${id}`, { method: 'DELETE' }),
   getCars: () => request('/api/admin/cars'),
   getBookings: () => request('/api/admin/bookings'),
+  updateBookingStatus: (id, status) =>
+    request(`/api/admin/bookings/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  resendBookingEmails: (id) =>
+    request(`/api/admin/bookings/${id}/resend-email`, { method: 'POST' }),
+  testMailConfiguration: () =>
+    request('/api/admin/mail/test', { method: 'POST' }),
 };
 
 // ── HELPER: normalize API car → UI car shape ──────────────────
@@ -111,8 +159,9 @@ export function normalizeCar(c) {
     : c.image
       ? [c.image]
       : [];
-  const cover = c.image || gallery[0] || PLACEHOLDER_IMG;
-  const images = gallery.length ? gallery : [cover];
+  const resolvedGallery = gallery.map(resolveImageUrl).filter(Boolean);
+  const cover = resolveImageUrl(c.image) || resolvedGallery[0] || PLACEHOLDER_IMG;
+  const images = resolvedGallery.length ? resolvedGallery : [cover];
 
   return {
     id: c._id,
@@ -133,6 +182,7 @@ export function normalizeCar(c) {
     bodyType: c.bodyType || 'Sedan',
     color: c.color || '',
     type: c.type,
+    isAvailable: c.isAvailable !== false,
     seller: c.seller,
   };
 }

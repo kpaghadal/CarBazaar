@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useWishlist } from '../context/WishlistContext.jsx';
-import { userAPI, uploadAPI } from '../services/api.js';
+import { bookingAPI, normalizeCar, resolveImageUrl, userAPI, uploadAPI } from '../services/api.js';
 
 export function Profile() {
   const { user, updateUser, logout } = useAuth();
@@ -14,16 +14,34 @@ export function Profile() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [bookings, setBookings] = useState([]);
+  const [bookingsLoading, setBookingsLoading] = useState(true);
+  const [bookingsError, setBookingsError] = useState('');
 
   // Load real profile from API on mount
   useEffect(() => {
     userAPI.getProfile()
-      .then((data) => setProfile({ name: data.name || '', email: data.email || '', profileImage: data.profileImage || '' }))
+      .then((data) => setProfile({
+        name: data.name || '',
+        email: data.email || '',
+        profileImage: resolveImageUrl(data.profileImage),
+      }))
       .catch(() => {
         // Fallback to AuthContext user
-        if (user) setProfile({ name: user.name || '', email: user.email || '', profileImage: user.profileImage || '' });
+        if (user) setProfile({
+          name: user.name || '',
+          email: user.email || '',
+          profileImage: resolveImageUrl(user.profileImage),
+        });
       })
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    bookingAPI.getMyBookings()
+      .then(setBookings)
+      .catch((err) => setBookingsError(err.message || 'Failed to load bookings'))
+      .finally(() => setBookingsLoading(false));
   }, []);
 
   const handleImageUpload = async (e) => {
@@ -32,10 +50,8 @@ export function Profile() {
 
     setLoading(true);
     try {
-      const formData = new FormData();
-      formData.append('image', file);
-      const res = await uploadAPI.uploadImage(formData);
-      setProfile({ ...profile, profileImage: res.imageUrl });
+      const imageUrl = await uploadAPI.upload(file);
+      setProfile((current) => ({ ...current, profileImage: imageUrl }));
       setMessage('Image uploaded successfully! Remember to save profile.');
     } catch (err) {
       setError(err.message || 'Image upload failed');
@@ -74,7 +90,7 @@ export function Profile() {
               <div style={styles.summaryLeft}>
                 <div style={styles.avatar}>
                   {profile.profileImage
-                    ? <img src={profile.profileImage} alt="avatar" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+                    ? <img src={resolveImageUrl(profile.profileImage)} alt="avatar" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
                     : <span style={{ color: '#FF6A00', fontSize: 28 }}>👤</span>
                   }
                 </div>
@@ -153,18 +169,41 @@ export function Profile() {
               </div>
             </section>
 
+            <section style={styles.section}>
+              <h3 style={styles.sectionTitle}>My Bookings</h3>
+              <div style={styles.formCard}>
+                {bookingsLoading && <p style={styles.bookingMessage}>Loading bookings...</p>}
+                {bookingsError && <p style={{ ...styles.bookingMessage, color: '#DC2626' }}>{bookingsError}</p>}
+                {!bookingsLoading && !bookingsError && bookings.length === 0 && (
+                  <p style={styles.bookingMessage}>You have no car bookings yet.</p>
+                )}
+                {!bookingsLoading && !bookingsError && bookings.map((booking) => (
+                  <div key={booking._id} style={styles.bookingRow}>
+                    <div>
+                      <strong>{booking.car?.name || 'Car listing unavailable'}</strong>
+                      <div style={styles.bookingSub}>
+                        Appointment: {new Date(booking.appointmentDate).toLocaleString()}
+                      </div>
+                      {booking.message && <div style={styles.bookingSub}>Note: {booking.message}</div>}
+                    </div>
+                    <span style={styles.bookingStatus}>{booking.status}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
             {/* Wishlist preview */}
             {wishlist.length > 0 && (
               <section style={styles.section}>
                 <h3 style={styles.sectionTitle}>My Wishlist ({wishlist.length} cars)</h3>
                 <div style={styles.wishGrid}>
                   {wishlist.slice(0, 3).map((item) => {
-                    const car = item.car || item;
+                    const car = normalizeCar(item.car || item);
                     return (
                       <div key={item._id || car._id} style={styles.wishCard}>
-                        {car.image && <img src={car.image} alt={car.name} style={styles.wishImg} />}
+                        {car.image && <img src={car.image} alt={car.title} style={styles.wishImg} />}
                         <div style={{ padding: 10 }}>
-                          <p style={{ fontWeight: 600, margin: 0, fontSize: 14 }}>{car.name || 'Car'}</p>
+                          <p style={{ fontWeight: 600, margin: 0, fontSize: 14 }}>{car.title}</p>
                           <p style={{ color: '#FF6A00', margin: '4px 0 0', fontSize: 13 }}>₹{car.price?.toLocaleString()}</p>
                         </div>
                       </div>
@@ -205,6 +244,10 @@ const styles = {
   section: { marginTop: 28 },
   sectionTitle: { margin: '0 0 12px', fontSize: 16, fontWeight: 700 },
   formCard: { background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: 16 },
+  bookingMessage: { margin: 0, color: '#6b7280', fontSize: 14 },
+  bookingRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, padding: '12px 0', borderBottom: '1px solid #F3F4F6' },
+  bookingSub: { marginTop: 4, color: '#6b7280', fontSize: 13 },
+  bookingStatus: { color: '#92400E', background: '#FEF3C7', borderRadius: 20, padding: '4px 10px', fontSize: 12, fontWeight: 700, textTransform: 'capitalize' },
   formGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 },
   label: { display: 'block', fontSize: 12, color: '#6b7280', marginBottom: 6 },
   input: { width: '100%', boxSizing: 'border-box', height: 44, borderRadius: 8, border: '1px solid #E5E7EB', padding: '0 12px', fontSize: 14 },
