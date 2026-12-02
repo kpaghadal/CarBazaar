@@ -32,7 +32,7 @@ export function AdminTopbar({ title, subtitle, showSearch = true }) {
         <div className="admin-profile">
           <div className="admin-avatar">KP</div>
           <div className="admin-profile-info">
-            <span className="admin-profile-name">Krunal</span>
+            <span className="admin-profile-name">kris</span>
             <span className="admin-profile-role">Administrator</span>
           </div>
         </div>
